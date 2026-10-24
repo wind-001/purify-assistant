@@ -1,0 +1,202 @@
+{
+  "title": "读懂 Purify:仿 360 加速球是怎么做出来的",
+  "brand": "Purify 源码导读",
+  "repoName": "purify-assistant",
+  "rootLabel": "purify-assistant",
+  "stripPrefix": "src/",
+  "meta": "purify-assistant · 5 个文件 · 23 个 checkpoint · 基于 345f35e",
+  "root": ".",
+  "markdown": "article.md",
+  "out": "reader.html",
+  "sources": {
+    "src/main.py": "all",
+    "src/scanner.py": "all",
+    "src/ui.py": "all",
+    "src/ballart.py": "all",
+    "src/autostart.py": "all"
+  },
+  "checkpoints": [
+    {
+      "id": "mutex",
+      "label": "进门先验票",
+      "file": "src/main.py",
+      "files": {
+        "src/main.py": { "ranges": [[1, 24]] }
+      }
+    },
+    {
+      "id": "entry",
+      "label": "入口本体",
+      "file": "src/main.py",
+      "files": {
+        "src/main.py": "all"
+      }
+    },
+    {
+      "id": "scan-map",
+      "label": "四层过滤的目录",
+      "file": "src/scanner.py",
+      "files": {
+        "src/scanner.py": { "regions": ["doc", "imports", "blacklist"] }
+      }
+    },
+    {
+      "id": "desc-name",
+      "label": "人话名字",
+      "file": "src/scanner.py",
+      "files": {
+        "src/scanner.py": { "regions": ["doc", "imports", "blacklist", "desc"] }
+      }
+    },
+    {
+      "id": "visible-windows",
+      "label": "什么叫有窗口",
+      "file": "src/scanner.py",
+      "files": {
+        "src/scanner.py": { "regions": ["doc", "imports", "blacklist", "desc", "windows"] }
+      }
+    },
+    {
+      "id": "scan-core",
+      "label": "四层拼装",
+      "file": "src/scanner.py",
+      "files": {
+        "src/scanner.py": { "regions": ["doc", "imports", "blacklist", "desc", "windows", "username", "scan"] }
+      }
+    },
+    {
+      "id": "kill",
+      "label": "杀进程的讲究",
+      "file": "src/scanner.py",
+      "files": {
+        "src/scanner.py": { "regions": ["doc", "imports", "blacklist", "desc", "windows", "username", "scan", "kill"] }
+      }
+    },
+    {
+      "id": "ui-doc",
+      "label": "壳的自述",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc"] }
+      }
+    },
+    {
+      "id": "panel-head",
+      "label": "面板登场",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head"] }
+      }
+    },
+    {
+      "id": "panel-tail",
+      "label": "列表和底栏",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail"] }
+      }
+    },
+    {
+      "id": "panel-behavior",
+      "label": "失焦就收起",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior"] }
+      }
+    },
+    {
+      "id": "app-init",
+      "label": "启动五连",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init"] }
+      }
+    },
+    {
+      "id": "build-ball",
+      "label": "球是画出来的",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init", "build-ball"] }
+      }
+    },
+    {
+      "id": "ball-anim",
+      "label": "呼吸与推近",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init", "build-ball", "ball-anim"] }
+      }
+    },
+    {
+      "id": "ballart",
+      "label": "皮从哪来",
+      "file": "src/ballart.py",
+      "files": {
+        "src/ballart.py": "all"
+      }
+    },
+    {
+      "id": "drag",
+      "label": "拖动还是点击",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init", "build-ball", "ball-anim", "drag"] }
+      }
+    },
+    {
+      "id": "toggle-panel",
+      "label": "弹出与收起",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init", "build-ball", "ball-anim", "drag", "toggle-panel"] }
+      }
+    },
+    {
+      "id": "list",
+      "label": "增量刷新",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init", "build-ball", "ball-anim", "drag", "toggle-panel", "list"] }
+      }
+    },
+    {
+      "id": "row-click",
+      "label": "勾一行",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init", "build-ball", "ball-anim", "drag", "toggle-panel", "list", "pid-lookup", "row-click"] }
+      }
+    },
+    {
+      "id": "kill-flow",
+      "label": "两段式确认",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init", "build-ball", "ball-anim", "drag", "toggle-panel", "list", "pid-lookup", "row-click", "kill-flow"] }
+      }
+    },
+    {
+      "id": "pipeline",
+      "label": "数据闭环",
+      "file": "src/ui.py",
+      "files": {
+        "src/ui.py": { "regions": ["doc", "panel-head", "panel-tail", "panel-behavior", "init", "build-ball", "ball-anim", "drag", "toggle-panel", "list", "pid-lookup", "row-click", "kill-flow", "pipeline"] }
+      }
+    },
+    {
+      "id": "autostart",
+      "label": "开机自启",
+      "file": "src/autostart.py",
+      "files": {
+        "src/autostart.py": "all"
+      }
+    },
+    {
+      "id": "complete",
+      "label": "全景收工",
+      "file": "src/ui.py",
+      "files": {}
+    }
+  ]
+}
