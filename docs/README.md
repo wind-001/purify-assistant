@@ -1,4 +1,4 @@
-# doc/
+# docs/
 
 ## purify-assistant/ — 源码导读阅读站
 
@@ -8,11 +8,11 @@
 - `article.md` — 导读文章(23 个 checkpoint 锚点)
 - `lesson.config.json` — 每个锚点对应的代码切片配置
 - `src/` — 源码的教学副本,scanner.py / ui.py 里插入了 `#region` 切片标记
-- `docs/` — 引用的项目截图
+- `purify-assistant/docs/` — 阅读站内部引用的项目截图(构建包自带,与根目录 `docs/` 的三张截图同源)
 
 重新构建:
 
 ```bash
-node <skill目录>/scripts/build.mjs doc/purify-assistant --check   # 校验快照只增不写
-node <skill目录>/scripts/build.mjs doc/purify-assistant           # 重新生成 reader.html
+node <skill目录>/scripts/build.mjs docs/purify-assistant --check   # 校验快照只增不写
+node <skill目录>/scripts/build.mjs docs/purify-assistant           # 重新生成 reader.html
 ```
