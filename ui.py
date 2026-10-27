@@ -27,6 +27,7 @@ import psutil
 import autostart
 import ballart
 import scanner
+import tray
 
 SCAN_INTERVAL = 3.0   # 后台扫描间隔(秒)
 POLL_MS = 150         # 主线程收取后台结果的节奏(毫秒)
@@ -184,7 +185,7 @@ class PanelWindow(tk.Toplevel):
 
 
 class PurifyApp(tk.Tk):
-    """悬浮球本体:常驻桌面、可拖动,左键弹出/收起面板,右键菜单。"""
+    """悬浮球本体:常驻桌面、可拖动,左键弹出/收起面板,右键菜单可最小化到托盘。"""
 
     def __init__(self):
         super().__init__()
@@ -204,6 +205,8 @@ class PurifyApp(tk.Tk):
         self._items = {}   # pid -> 行内画布条目(底色/勾选圈,增量改色用)
         self._panel = None
         self._panel_hide_job = None
+        self._tray = None          # 托盘图标,第一次最小化才创建
+        self._tray_failed = False  # 创建失败过就不再重试,免得每次右键都折腾
         self._confirm_job = None
         self._poll_job = None
         self._auto_hide_enabled = True
@@ -387,12 +390,36 @@ class PurifyApp(tk.Tk):
         menu = tk.Menu(self, tearoff=0, bg="#ffffff", fg=FG,
                        activebackground=ROW_HOVER, activeforeground=FG,
                        bd=0, font=(FONT, 9))
+        menu.add_command(label="最小化", command=self.minimize_to_tray)
         menu.add_command(label="打开 / 收起面板", command=self._toggle_panel)
         menu.add_checkbutton(label="开机自启", variable=self._autostart_var,
                              command=self._toggle_autostart)
         menu.add_separator()
         menu.add_command(label="退出 Purify", command=self.quit_app)
         menu.tk_popup(event.x_root, event.y_root)
+
+    # ---------- 最小化到托盘 ----------
+
+    def minimize_to_tray(self):
+        """球和面板全部藏起来,只在通知区留一个圆脸图标。"""
+        if self._tray is None and not self._tray_failed:
+            try:
+                self._tray = tray.TrayIcon(self, "Purify 加速球",
+                                           on_restore=self.restore_from_tray,
+                                           on_quit=self.quit_app)
+            except Exception:
+                self._tray = None
+                self._tray_failed = True
+        if self._tray is None or not self._tray.show():
+            return  # 托盘没立起来就绝不藏球,否则程序从此摸不着
+        self.hide_panel()
+        self.withdraw()
+
+    def restore_from_tray(self):
+        if self._tray is not None:
+            self._tray.hide()
+        self.deiconify()
+        self.lift()
 
     # ---------- 面板显隐 ----------
 
@@ -683,6 +710,8 @@ class PurifyApp(tk.Tk):
             text=f"共 {len(self._apps)} 个 · 上次刷新 {self._last_scan_time:%H:%M:%S}")
 
     def quit_app(self):
+        if self._tray is not None:
+            self._tray.destroy()
         self._stop.set()
         self._wake.set()
         if self._poll_job is not None:
