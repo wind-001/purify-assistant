@@ -11,7 +11,8 @@ echo [1/2] Installing dependencies...
 if errorlevel 1 goto :fail
 
 echo [2/2] Building dist\Purify.exe ...
-"%PY%" -m PyInstaller --noconfirm --onefile --windowed --name Purify --add-data "assets;assets" main.py
+rem purify/ is a regular package (auto-collected); assets stays next to the exe via --add-data.
+"%PY%" -m PyInstaller --noconfirm --clean --onefile --windowed --name Purify --add-data "assets;assets" main.py
 if errorlevel 1 goto :fail
 
 echo.

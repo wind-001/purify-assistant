@@ -1,19 +1,17 @@
-"""Purify 入口:启动看板窗口。"""
+"""Purify 入口：单实例检查 → 声明 DPI 感知 → 启动悬浮球。"""
 
+import os
 import sys
 import tkinter as tk
 from tkinter import messagebox
 
-MUTEX_NAME = "Purify_SingleInstance_Mutex"
-_mutex_handle = None  # 抓住互斥体句柄,防止被垃圾回收导致锁失效
+# 正常固定使用同一互斥体；测试/并行冒烟可用环境变量换名，避免误撞用户实例。
+MUTEX_NAME = os.environ.get("PURIFY_INSTANCE_MUTEX", "Purify_SingleInstance_Mutex")
+_mutex_handle = None  # 抓住互斥体句柄，防止被垃圾回收导致锁失效
 
 
 def _already_running():
-    """用 Windows 命名互斥体判断是否已有实例在跑。
-
-    CreateMutexW 第二次创建同名互斥体时会得到 ERROR_ALREADY_EXISTS(183),
-    内核会在进程退出时自动释放,程序崩溃也不会留死锁。
-    """
+    """用 Windows 命名互斥体判断是否已有实例在跑（内核随进程退出自动释放）。"""
     global _mutex_handle
     try:
         import ctypes
@@ -21,7 +19,7 @@ def _already_running():
         _mutex_handle = ctypes.windll.kernel32.CreateMutexW(None, True, MUTEX_NAME)
         return ctypes.windll.kernel32.GetLastError() == 183
     except Exception:
-        return False  # 判断不了就放行,别把程序锁死在外面
+        return False  # 判断不了就放行，别把程序锁死在外面
 
 
 def main():
@@ -33,15 +31,14 @@ def main():
         sys.exit(0)
 
     try:
-        from ctypes import windll
-        windll.shcore.SetProcessDpiAwareness(1)  # 高分屏下不模糊
+        from purify.window import enable_dpi_awareness
+        enable_dpi_awareness()  # 必须在创建任何 Tk 窗口之前
     except Exception:
         pass
 
     try:
-        from ui import PurifyApp
+        from purify.app import PurifyApp
     except ModuleNotFoundError as e:
-        # 依赖没装时给人话提示,而不是一串英文报错
         root = tk.Tk()
         root.withdraw()
         messagebox.showerror(
@@ -53,7 +50,7 @@ def main():
     try:
         app.mainloop()
     except tk.TclError:
-        # 关窗口的一瞬间窗口已销毁,收尾回调会抛这个,无害
+        # 关窗口的一瞬间窗口已销毁，收尾回调可能抛这个，无害
         pass
 
 
