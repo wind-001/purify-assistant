@@ -777,6 +777,8 @@ class UiRegressionTests(unittest.TestCase):
 
             # 托盘左键 -> 恢复窗口和位置，但不自动重新展开面板
             created[-1].on_restore()
+            app._stop_tray_poll()
+            app._tray_poll()
             app.update()
             self.assertEqual(app.state(), "normal")
             self.assertFalse(app._minimized_to_tray)
@@ -823,7 +825,8 @@ class UiRegressionTests(unittest.TestCase):
             self.assertTrue(app._minimized_to_tray)
             tray_obj = created[-1]
             tray_obj.on_quit()
-            app.update()
+            app._stop_tray_poll()
+            app._tray_poll()
             self.assertTrue(app._closed)
             self.assertTrue(tray_obj.destroyed)
 

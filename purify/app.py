@@ -103,6 +103,8 @@ class PurifyApp(tk.Tk):
         self._minimized_to_tray = False
         self._tray = None
         self._tray_failed = False
+        self._tray_events: queue.SimpleQueue = queue.SimpleQueue()
+        self._tray_poll_job = None
         self._panel_had_focus = False
         self._queue: queue.Queue = queue.Queue()
         self._wake = threading.Event()
@@ -1120,18 +1122,53 @@ class PurifyApp(tk.Tk):
     # ------------------------------------------------------------------
     # 最小化到系统托盘（集成自主工作树 45872f6 的托盘能力）
     # ------------------------------------------------------------------
-    def _schedule_tray_restore(self) -> None:
-        """托盘 WndProc 中不直接操作 Tk，投递到主事件循环里恢复。"""
+    def _enqueue_tray_restore(self) -> None:
+        """托盘 WndProc 只入线程安全队列，不直接调用任何 Tk API。
+
+        从 Win32 窗口过程里重入 Tcl/Tk 会破坏 Tk 的消息泵状态（曾导致
+        GIL/Python 线程状态致命错误）；改由 Tk 的 after 轮询统一消费事件。
+        """
         try:
-            self.after_idle(self.restore_from_tray)
-        except tk.TclError:
+            self._tray_events.put("restore")
+        except Exception:
             pass
 
-    def _schedule_tray_quit(self) -> None:
+    def _enqueue_tray_quit(self) -> None:
         try:
-            self.after_idle(self.quit_app)
-        except tk.TclError:
+            self._tray_events.put("quit")
+        except Exception:
             pass
+
+    def _start_tray_poll(self) -> None:
+        if self._tray_poll_job is None and not self._closed:
+            self._tray_poll_job = self.after(
+                TIMING["tray_poll_ms"], self._tray_poll
+            )
+
+    def _stop_tray_poll(self) -> None:
+        if self._tray_poll_job is not None:
+            try:
+                self.after_cancel(self._tray_poll_job)
+            except tk.TclError:
+                pass
+            self._tray_poll_job = None
+
+    def _tray_poll(self) -> None:
+        self._tray_poll_job = None
+        if self._closed:
+            return
+        while True:
+            try:
+                action = self._tray_events.get_nowait()
+            except queue.Empty:
+                break
+            if action == "restore":
+                self.restore_from_tray()
+            elif action == "quit":
+                self.quit_app()
+                return
+        if self._minimized_to_tray and not self._closed:
+            self._start_tray_poll()
 
     def minimize_to_tray(self) -> None:
         """球和面板全部藏起来，只在通知区留一个圆脸图标。"""
@@ -1142,8 +1179,8 @@ class PurifyApp(tk.Tk):
                 self._tray = tray.TrayIcon(
                     self,
                     "Purify 加速球",
-                    on_restore=self._schedule_tray_restore,
-                    on_quit=self._schedule_tray_quit,
+                    on_restore=self._enqueue_tray_restore,
+                    on_quit=self._enqueue_tray_quit,
                 )
             except Exception:
                 self._tray = None
@@ -1160,10 +1197,12 @@ class PurifyApp(tk.Tk):
         self._close_panel_now()
         self.withdraw()
         self._minimized_to_tray = True
+        self._start_tray_poll()
 
     def restore_from_tray(self) -> None:
         if self._closed or not self._minimized_to_tray:
             return
+        self._stop_tray_poll()
         if self._tray is not None:
             self._tray.hide()
         self._minimized_to_tray = False
@@ -1259,6 +1298,7 @@ class PurifyApp(tk.Tk):
             "_tooltip_job",
             "_panel_focus_job",
             "_confirm_job",
+            "_tray_poll_job",
         ):
             job = getattr(self, job_attr, None)
             if job is not None:

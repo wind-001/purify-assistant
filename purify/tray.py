@@ -1,20 +1,21 @@
-"""系统托盘图标：悬浮球“最小化到托盘”后的栖身之所（纯 ctypes，零新依赖）。
+"""系统托盘图标：悬浮球“最小化到托盘 / 关闭到托盘”后的栖身之所。
 
-最小化后球从桌面消失，任务栏通知区留下一个圆脸图标：
-左键点图标，悬浮球回到桌面；右键弹原生菜单（打开加速球 / 退出 Purify）。
+实现要点（v1.2.2 修复）
+----------------------
+早先版本把托盘消息挂到 Tk 主窗口的 ``winfo_id()`` 上，并替换它的窗口过程。
+Tk 的 ``withdraw()`` / ``deiconify()`` 会让该窗口的底层生命周期变化，结果
+托盘图标过一会儿被系统清掉、点击也收不到回调。
 
-托盘事件如何流回 Tk：Shell_NotifyIconW 把鼠标事件以 WM_APP+1 发到注册时
-登记的窗口；这里用 SetWindowLongPtrW 把该窗口的窗口过程暂时换成自己的，
-托盘消息就地分发给 Python 回调，其余消息原样交还 Tk（CallWindowProcW）。
-窗口过程回调和图标句柄都必须挂在 self 上——一旦被垃圾回收，下一条消息
-就会让进程崩溃（main.py 抓互斥体句柄防 GC 是同一个坑）。
+现在托盘图标改挂在一个**独立创建的原生隐藏窗口**上（纯 ctypes）：
+* 它不依赖 Tk 主窗口的显示/隐藏，球收进托盘后窗口仍然有效；
+* Tk 主循环在 UI 线程上照常泵送消息，所以托盘消息仍能回到 Python；
+* 窗口过程回调通过 ``after_idle`` 投递回 Tk，不在 Win32 回调里直接操作 Tk；
+* 托盘创建/注册失败返回 False，由上层决定“绝不把球藏掉”。
 
-所有 Windows 调用都可能失败（精简系统、权限策略都可能碰上），这里统一
-吞掉异常返回 False，上层据此决定“托盘没立起来就别把球藏掉”。
-
-该功能由主工作树的 45872f6 提交引入；重构后迁移到 ``purify.tray`` 并
-接入新架构的右键菜单 / 状态机 / 全屏避让逻辑。
+零新增依赖，Windows 专用。
 """
+
+from __future__ import annotations
 
 import ctypes
 import os
@@ -28,16 +29,14 @@ NIM_ADD, NIM_DELETE = 0, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP = 1, 2, 4
 WM_APP, WM_NULL = 0x8000, 0
 WM_LBUTTONUP, WM_RBUTTONUP = 0x0202, 0x0205
-GWLP_WNDPROC = -4
 IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
 SM_CXSMICON, SM_CYSMICON = 49, 50
 IDI_APPLICATION = 32512
 MF_STRING, MF_SEPARATOR = 0x0000, 0x0800
 TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x0002, 0x0100, 0x0080
-TRAY_MSG = WM_APP + 1          # 托盘 → 我们的窗口
+TRAY_MSG = WM_APP + 1          # 托盘 → 我们的隐藏窗口
 ID_OPEN, ID_QUIT = 1, 2        # 托盘右键菜单项
 
-# 窗口过程签名按指针宽度定：LRESULT / WPARAM 在 64 位下是 8 字节
 if ctypes.sizeof(ctypes.c_void_p) == 8:
     _LRESULT, _WPARAM, _LPARAM = (
         ctypes.c_longlong, ctypes.c_ulonglong, ctypes.c_longlong
@@ -64,6 +63,23 @@ class _NOTIFYICONDATAW(ctypes.Structure):
     ]
 
 
+class _WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.UINT),
+        ("style", wintypes.UINT),
+        ("lpfnWndProc", _WNDPROC),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HICON),
+        ("hCursor", ctypes.c_void_p),
+        ("hbrBackground", ctypes.c_void_p),
+        ("lpszMenuName", wintypes.LPCWSTR),
+        ("lpszClassName", wintypes.LPCWSTR),
+        ("hIconSm", wintypes.HICON),
+    ]
+
+
 def _make_icon_file():
     """球脸立绘 → 圆形裁切 → 临时 .ico（Pillow 原生支持 ICO），失败返回 None。"""
     try:
@@ -87,42 +103,95 @@ def _make_icon_file():
 
 
 class TrayIcon:
-    """一个通知区图标。用法：create → show() / hide() … → destroy()。"""
+    """一个通知区图标。用法：create → show() / hide() … → destroy()。
+
+    图标注册在独立隐藏 Win32 窗口上，不随 Tk 主窗口 withdraw/deiconify 失效。
+    ``tk_window`` 参数保留用于 API 兼容，不再用它的 HWND 接收托盘消息。
+    """
 
     def __init__(self, tk_window, tooltip, on_restore, on_quit):
         self._tooltip = tooltip
         self._on_restore = on_restore
         self._on_quit = on_quit
         self._added = False
-        self._old_proc = None
+        self._hwnd = None
+        self._class_atom = 0
+        self._class_name = None
+        self._hinstance = None
+        self._proc_ref = None  # 回调必须活到 destroy
         self._hicon = None
-        self._proc_ref = None  # 回调必须活到 destroy，否则托盘一点就崩
 
-        u32 = ctypes.windll.user32
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self._u32 = u32
-        self._shell = ctypes.windll.shell32
+        self._shell = ctypes.WinDLL("shell32", use_last_error=True)
         self._shell.Shell_NotifyIconW.argtypes = [wintypes.DWORD,
                                                   ctypes.c_void_p]
-        u32.CallWindowProcW.restype = _LRESULT
-        u32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND,
-                                        wintypes.UINT, _WPARAM, _LPARAM]
-        self._hwnd = tk_window.winfo_id()
+        self._shell.Shell_NotifyIconW.restype = wintypes.BOOL
+
+        u32.DefWindowProcW.restype = _LRESULT
+        u32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT,
+                                       _WPARAM, _LPARAM]
+        u32.RegisterClassExW.restype = wintypes.ATOM
+        u32.RegisterClassExW.argtypes = [ctypes.POINTER(_WNDCLASSEXW)]
+        u32.UnregisterClassW.restype = wintypes.BOOL
+        u32.UnregisterClassW.argtypes = [wintypes.LPCWSTR, wintypes.HINSTANCE]
+        u32.CreateWindowExW.restype = wintypes.HWND
+        u32.CreateWindowExW.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
+            wintypes.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, wintypes.HWND, ctypes.c_void_p,
+            wintypes.HINSTANCE, ctypes.c_void_p,
+        ]
+        u32.DestroyWindow.restype = wintypes.BOOL
+        u32.DestroyWindow.argtypes = [wintypes.HWND]
+
+        kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        self._hinstance = kernel32.GetModuleHandleW(None)
+
         self._hicon = self._load_icon(u32)
-
-        # 换窗口过程接管托盘消息；Tk 的原过程存下来，其余消息照旧转发
         self._proc_ref = _WNDPROC(self._proc)
-        get_proc, set_proc = self._proc_fns(u32)
-        get_proc.restype = ctypes.c_void_p
-        get_proc.argtypes = [wintypes.HWND, ctypes.c_int]
-        self._old_proc = get_proc(self._hwnd, GWLP_WNDPROC)
-        set_proc(self._hwnd, GWLP_WNDPROC, self._proc_ref)
+        self._create_message_window(u32)
 
-    @staticmethod
-    def _proc_fns(u32):
-        """读写窗口过程的函数对：32 位 user32 没有 *PtrW 导出，退回 *W。"""
-        if hasattr(u32, "SetWindowLongPtrW"):
-            return u32.GetWindowLongPtrW, u32.SetWindowLongPtrW
-        return u32.GetWindowLongW, u32.SetWindowLongW
+    def _create_message_window(self, u32) -> None:
+        """创建独立隐藏顶层窗口，用于长期接收托盘回调消息。"""
+        self._class_name = f"PurifyTrayWindow_{id(self):x}"
+        wc = _WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
+        wc.style = 0
+        wc.lpfnWndProc = self._proc_ref
+        wc.cbClsExtra = 0
+        wc.cbWndExtra = 0
+        wc.hInstance = self._hinstance
+        wc.hIcon = None
+        wc.hCursor = None
+        wc.hbrBackground = None
+        wc.lpszMenuName = None
+        wc.lpszClassName = self._class_name
+        wc.hIconSm = None
+        atom = u32.RegisterClassExW(ctypes.byref(wc))
+        if not atom:
+            raise OSError(f"RegisterClassExW failed: {ctypes.get_last_error()}")
+        self._class_atom = atom
+        hwnd = u32.CreateWindowExW(
+            0, self._class_name, "Purify Tray", 0,
+            0, 0, 0, 0, None, None, self._hinstance, None,
+        )
+        if not hwnd:
+            err = ctypes.get_last_error()
+            self._cleanup_class(u32)
+            raise OSError(f"CreateWindowExW failed: {err}")
+        self._hwnd = hwnd
+
+    def _cleanup_class(self, u32=None) -> None:
+        u32 = u32 or self._u32
+        if self._class_atom:
+            try:
+                u32.UnregisterClassW(self._class_name, self._hinstance)
+            except Exception:
+                pass
+            self._class_atom = 0
 
     def _load_icon(self, u32):
         """球脸 ico 优先，失败退回系统默认图标；再失败返回 None（不藏球）。"""
@@ -148,7 +217,7 @@ class TrayIcon:
         """在通知区注册图标。已注册或注册成功返回 True。"""
         if self._added:
             return True
-        if self._hicon is None:
+        if self._hicon is None or not self._hwnd:
             return False
         nid = _NOTIFYICONDATAW()
         nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
@@ -166,8 +235,8 @@ class TrayIcon:
         return self._added
 
     def hide(self):
-        """从通知区撤掉图标（托盘没有“隐藏”一说，恢复时重新注册即可）。"""
-        if not self._added:
+        """从通知区撤掉图标（恢复时重新注册即可）。"""
+        if not self._added or not self._hwnd:
             return
         nid = _NOTIFYICONDATAW()
         nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
@@ -180,34 +249,29 @@ class TrayIcon:
         self._added = False
 
     def destroy(self):
-        """撤图标、还原 Tk 的窗口过程。quit_app 收尾时调用。"""
+        """撤图标、销毁独立隐藏窗口并注销类。quit_app 收尾时调用。"""
         self.hide()
-        if self._old_proc is not None:
+        hwnd, self._hwnd = self._hwnd, None
+        if hwnd:
             try:
-                _, set_proc = self._proc_fns(self._u32)
-                set_proc(self._hwnd, GWLP_WNDPROC,
-                         ctypes.c_void_p(self._old_proc))
+                self._u32.DestroyWindow(hwnd)
             except Exception:
-                pass  # 都在退出了，还原不了也无妨
-        self._old_proc = None
-        self._proc_ref = None  # 图标句柄不 DestroyIcon：进程马上退出，无感
+                pass
+        self._cleanup_class()
+        self._proc_ref = None
 
     def _proc(self, hwnd, msg, wp, lp):
         try:
             if msg == TRAY_MSG:
-                if lp == WM_LBUTTONUP:
+                event = int(lp) & 0xFFFF
+                if event == WM_LBUTTONUP:
                     self._on_restore()
-                elif lp == WM_RBUTTONUP:
+                elif event == WM_RBUTTONUP:
                     self._menu()
-                return 0  # 回调返回值必须是纯 int，包成 _LRESULT(0) 反而转换失败
+                return 0
+            return self._u32.DefWindowProcW(hwnd, msg, wp, lp)
         except Exception:
-            pass  # 回调出错也不能把 Tk 的消息循环带崩
-        return self._call_tk(hwnd, msg, wp, lp)
-
-    def _call_tk(self, hwnd, msg, wp, lp):
-        if self._old_proc is None:
             return 0
-        return self._u32.CallWindowProcW(self._old_proc, hwnd, msg, wp, lp)
 
     def _menu(self):
         u32 = self._u32

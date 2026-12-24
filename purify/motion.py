@@ -490,6 +490,7 @@ TIMING: Mapping[str, int] = MappingProxyType(
         "fullscreen_poll": 1200,   # 全屏覆盖检测间隔
         "focus_out_check": 90,     # 面板失焦后的确认延迟（等待焦点落定）
         "petal_tick": 33,          # 落花装饰约 30fps；仅面板可见时运行
+        "tray_poll_ms": 60,        # 最小化到托盘时轮询托盘动作队列
     }
 )
 
