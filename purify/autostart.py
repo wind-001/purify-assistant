@@ -15,7 +15,9 @@ def _command():
     """开机时要启动的命令。打包成 exe 后就是 exe 自己的路径。"""
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}"'
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
+    # 本模块位于 purify/ 包内，main.py 在项目根目录（包的上一级）。
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = os.path.join(project_root, "main.py")
     return f'"{sys.executable}" "{script}"'
 
 

@@ -116,50 +116,73 @@ def _current_username():
 
 
 def scan_user_apps():
-    """返回看板要展示的应用列表,按启动时间从新到旧排。"""
+    """返回看板要展示的应用列表,按启动时间从新到旧排。
+
+    性能说明:先枚举"有可见窗口"的少量 PID,再只查询这些候选进程的属性。
+    不要用 ``psutil.process_iter(attrs)`` 扫描全系统:那会对每个进程抓取
+    username/exe/memory_info 等昂贵字段,一次可达 1.4s 并持续占用 GIL,
+    把主线程的悬浮球逐帧动画拖成每秒几帧(表现为桌面球卡顿/抖动)。
+    候选集通常只有个位数,按需查询单次扫描只需几毫秒。
+    """
     me = _current_username().lower()
     windir = os.environ.get("WINDIR", r"C:\Windows").rstrip("\\").lower() + "\\"
     window_pids = _visible_window_pids()
 
     apps = []
-    for proc in psutil.process_iter(["pid", "name", "username", "exe",
-                                     "memory_info", "create_time"]):
-        info = proc.info
-        pid = info["pid"]
-        name = info["name"] or ""
-        if pid <= 4 or pid == os.getpid() or not name:
+    for pid in window_pids:
+        if pid <= 4 or pid == os.getpid():
             continue
+        try:
+            proc = psutil.Process(pid)
+            name = proc.name() or ""
+            if not name:
+                continue
 
-        # 第 1 层:只看当前用户自己的进程
-        user = (info["username"] or "").rsplit("\\", 1)[-1].lower()
-        if user != me:
+            # 第 1 层:只看当前用户自己的进程
+            try:
+                user = (proc.username() or "").rsplit("\\", 1)[-1].lower()
+            except (psutil.AccessDenied, psutil.ZombieProcess):
+                user = ""
+            if user != me:
+                continue
+
+            # 第 2 层(必须"有可见窗口")已由 window_pids 候选集保证
+
+            # 第 3 层:住在系统目录里的不算用户软件
+            try:
+                exe = proc.exe() or ""
+            except (psutil.AccessDenied, psutil.ZombieProcess):
+                exe = ""
+            if exe and exe.lower().startswith(windir):
+                continue
+
+            # 第 4 层:黑名单命中直接排除
+            if name.lower() in SYSTEM_PROCESS_NAMES:
+                continue
+
+            try:
+                mem = proc.memory_info()
+            except (psutil.AccessDenied, psutil.ZombieProcess):
+                mem = None
+            try:
+                create_time = proc.create_time()
+            except (psutil.AccessDenied, psutil.ZombieProcess):
+                create_time = None
+
+            display = (_file_description(exe) if exe else "") or name
+            apps.append({
+                "pid": pid,
+                "name": name,
+                "display": display,
+                "memory_mb": mem.rss / 1024 / 1024 if mem else 0.0,
+                "start_time": datetime.fromtimestamp(create_time).strftime("%m-%d %H:%M")
+                              if create_time else "?",
+                "path": exe or "未知(权限不足)",
+                "_ct": create_time or 0,
+            })
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            # 扫描过程中进程退出/权限不足/僵尸进程:跳过即可,不影响其他应用
             continue
-
-        # 第 2 层:没有可见窗口的进程不是你"打开"的应用
-        if pid not in window_pids:
-            continue
-
-        # 第 3 层:住在系统目录里的不算用户软件
-        exe = info["exe"] or ""
-        if exe and exe.lower().startswith(windir):
-            continue
-
-        # 第 4 层:黑名单命中直接排除
-        if name.lower() in SYSTEM_PROCESS_NAMES:
-            continue
-
-        mem = info["memory_info"]
-        display = (_file_description(exe) if exe else "") or name
-        apps.append({
-            "pid": pid,
-            "name": name,
-            "display": display,
-            "memory_mb": mem.rss / 1024 / 1024 if mem else 0.0,
-            "start_time": datetime.fromtimestamp(info["create_time"]).strftime("%m-%d %H:%M")
-                          if info["create_time"] else "?",
-            "path": exe or "未知(权限不足)",
-            "_ct": info["create_time"] or 0,
-        })
 
     apps.sort(key=lambda a: a["_ct"], reverse=True)
     for a in apps:
