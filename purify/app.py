@@ -294,7 +294,8 @@ class PurifyApp(tk.Tk):
             on_filter_changed=self._on_filter_changed,
             on_kill=self._on_kill_clicked,
             on_autostart=self._on_autostart_clicked,
-            on_close=self.hide_panel,
+            on_close=self._on_panel_close_requested,
+            on_escape=self.hide_panel,
         )
         self._panel.bind("<FocusOut>", self._on_panel_focus_out, add="+")
         self._panel.bind("<FocusIn>", self._on_panel_focus_in, add="+")
@@ -701,8 +702,15 @@ class PurifyApp(tk.Tk):
         self._settle_ball_state()
 
     def hide_panel(self, event=None) -> None:
-        """关闭面板（Esc、关闭按钮、失焦、再次点击球都走这里）。"""
+        """收起看板（Esc、失焦、再次点击球走这里；球保持常驻）。"""
         self._close_panel_animated()
+
+    def _on_panel_close_requested(self) -> None:
+        """面板右上角 ✕：像桌面应用一样“关闭到托盘”，球与面板一起收进通知区。
+
+        Esc、点击面板外、再次点击悬浮球仍然只收起看板，不隐藏常驻球。
+        """
+        self.minimize_to_tray()
 
     def _panel_geometry(self) -> tuple[tuple[int, int], tuple[int, int]]:
         panel = self._panel

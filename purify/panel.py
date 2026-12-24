@@ -65,6 +65,7 @@ class PanelView(tk.Toplevel):
         on_kill: Callable[[], None],
         on_autostart: Callable[[bool], None],
         on_close: Callable[[], None],
+        on_escape: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(master)
         self.withdraw()
@@ -87,6 +88,7 @@ class PanelView(tk.Toplevel):
         self._on_kill = on_kill
         self._on_autostart = on_autostart
         self._on_close = on_close
+        self._on_escape = on_escape or on_close
         self._initial_autostart = bool(autostart_enabled)
 
         self.width_px = scaled_size(PANEL_W, self._dpi)
@@ -128,7 +130,7 @@ class PanelView(tk.Toplevel):
 
         self.morph = MorphingPanel(self, scheduler, reduced_motion=self._reduced)
 
-        self.bind("<Escape>", lambda _e: self._on_close())
+        self.bind("<Escape>", lambda _e: self._on_escape())
         self.bind("<Control-f>", self._focus_search_event)
         try:
             self.bind_all("<MouseWheel>", self._on_wheel, add="+")

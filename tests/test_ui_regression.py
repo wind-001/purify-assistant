@@ -766,7 +766,8 @@ class UiRegressionTests(unittest.TestCase):
             self.inject_apps(app)
             self.open_panel(app)
             self.assertTrue(app._panel.is_visible)
-            app.minimize_to_tray()
+            # 面板右上角 ✕ = 关闭到托盘
+            app._panel._close_clicked()
             app.update()
             self.assertEqual(app.state(), "withdrawn")
             self.assertTrue(app._minimized_to_tray)
@@ -784,6 +785,38 @@ class UiRegressionTests(unittest.TestCase):
             self.assertEqual((app.winfo_x(), app.winfo_y()), (app._ball_x, app._ball_y))
             self.assertFalse(app._panel.wants_open)
 
+            # Esc 仍然只是收起看板，球留在桌面，不进托盘
+            app._on_ball_click()
+            self.assertTrue(
+                self.wait_until(
+                    app,
+                    lambda: app._panel.wants_open
+                    and app._fsm.state == OrbState.EXPANDED,
+                    0.7,
+                )
+            )
+            app._panel._on_escape()
+            app.update()
+            self.assertTrue(
+                self.wait_until(
+                    app,
+                    lambda: not app._panel.wants_open and not app._panel.is_visible,
+                    0.7,
+                )
+            )
+            self.assertEqual(app.state(), "normal")
+            self.assertFalse(app._minimized_to_tray)
+
+            # 再次打开面板，改用右键菜单/方法最小化，托盘右键“退出” -> 关闭并销毁托盘图标
+            app._on_ball_click()
+            self.assertTrue(
+                self.wait_until(
+                    app,
+                    lambda: app._panel.wants_open
+                    and app._fsm.state == OrbState.EXPANDED,
+                    0.7,
+                )
+            )
             # 再次最小化，托盘右键“退出” -> 关闭并销毁托盘图标
             app.minimize_to_tray()
             app.update()
@@ -798,10 +831,13 @@ class UiRegressionTests(unittest.TestCase):
             FakeTray.allow_show = False
             app2 = self.make_app()
             self.assertEqual(app2.state(), "normal")
-            app2.minimize_to_tray()
+            app2._on_scan(list(FAKE_APPS))
+            self.open_panel(app2)
+            app2._panel._close_clicked()
             app2.update()
             self.assertEqual(app2.state(), "normal")
             self.assertFalse(app2._minimized_to_tray)
+            self.assertTrue(app2._panel.wants_open)
             self.assertIn("托盘不可用", app2._toast._text)
 
 
